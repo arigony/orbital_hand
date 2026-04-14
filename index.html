@@ -1,0 +1,943 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Orbitals in the Hand | Interactive AR Chemistry App</title>
+  <meta name="description" content="Interactive hand-tracking AR app for visualizing atomic orbitals in chemistry education." />
+  <meta name="theme-color" content="#02060d" />
+  <style>
+    :root{
+      --bg:#02060d;
+      --panel:rgba(10,18,30,.78);
+      --card:rgba(255,255,255,.96);
+      --accent:#2d6cdf;
+      --accent-soft:#eaf1ff;
+      --text:#16324f;
+      --muted:#5f7084;
+      --pos:#2d6cdf;
+      --neg:#d9534f;
+      --node:#b7c0ce;
+      --ok:#8ef0ba;
+      --warn:#ffd89a;
+    }
+    *{box-sizing:border-box}
+    html,body{margin:0;height:100%;background:#000;font-family:Arial,Helvetica,sans-serif}
+    body{overflow:hidden;color:#fff}
+    #app{position:fixed;inset:0;background:var(--bg)}
+    #video{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;background:#000}
+    #video.mirror{transform:scaleX(-1)}
+    #glCanvas,#guideCanvas{position:absolute;inset:0;width:100%;height:100%;pointer-events:none}
+    .overlay{position:fixed;inset:0;z-index:10;pointer-events:none}
+    .topbar{
+      position:absolute;top:10px;left:10px;right:10px;display:flex;gap:10px;align-items:flex-start;justify-content:space-between;
+    }
+    .panel{
+      pointer-events:auto;background:var(--panel);backdrop-filter:blur(7px);
+      border:1px solid rgba(255,255,255,.14);border-radius:20px;padding:14px 16px;
+      box-shadow:0 10px 28px rgba(0,0,0,.28);
+    }
+    .title{max-width:min(900px, calc(100vw - 28px))}
+    .title h1{margin:0 0 6px 0;font-size:clamp(24px,4vw,38px);line-height:1.08}
+    .title p{display:none}
+    .status{min-width:220px;max-width:280px;font-size:12px;color:rgba(255,255,255,.92)}
+    .status-line{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+    .badge{display:inline-block;padding:4px 8px;border-radius:999px;background:rgba(255,255,255,.12);font-size:12px;font-weight:700}
+    .controls{
+      pointer-events:auto;position:absolute;left:10px;right:10px;bottom:10px;width:auto;display:grid;gap:8px;
+      justify-items:start;max-width:min(420px, calc(100vw - 20px));
+    }
+    .controls-toggle{
+      display:none;align-items:center;justify-content:center;gap:8px;
+      background:rgba(255,255,255,.96);color:var(--accent);
+      border:1px solid rgba(22,50,79,.08);border-radius:999px;
+      padding:10px 14px;font-size:13px;font-weight:700;
+      box-shadow:0 10px 22px rgba(0,0,0,.22);
+    }
+    .controls-panel{display:grid;gap:8px}
+    .card{
+      background:var(--card);color:var(--text);border-radius:20px;padding:12px;border:1px solid rgba(22,50,79,.08);
+      box-shadow:0 12px 28px rgba(0,0,0,.22);max-height:min(48vh, 520px);overflow:auto;
+    }
+    .card.compact{max-height:none}
+    .card h2{margin:0 0 8px 0;font-size:18px}
+    .small{font-size:12px;color:var(--muted);line-height:1.35}
+    .orbital-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin-bottom:8px}
+    .orbital-toolbar{display:grid;gap:8px;margin-bottom:8px}
+    .group-grid{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+    .group-btn{padding:8px 10px;background:#eef4ff;color:var(--accent);border:1px solid #cfe0ff}
+    .group-btn.active{background:var(--accent);color:#fff}
+    button{
+      appearance:none;border:none;border-radius:12px;padding:9px 10px;font-size:13px;font-weight:700;cursor:pointer;
+      background:var(--accent-soft);color:var(--accent);transition:.16s ease;
+    }
+    button:hover{transform:translateY(-1px)}
+    button.active{background:var(--accent);color:#fff;box-shadow:0 0 0 3px rgba(45,108,223,.16)}
+    .row{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+    .row-between{display:flex;align-items:center;justify-content:space-between;gap:10px}
+    .valuebox{min-width:68px;text-align:center;background:#f4f7fb;border:1px solid #d8e2ee;border-radius:10px;padding:7px 9px;font-weight:700}
+    input[type="range"]{width:100%;accent-color:var(--accent)}
+    .legend{display:flex;gap:12px;flex-wrap:wrap;margin-top:8px;color:var(--muted);font-size:13px}
+    .legend span{display:inline-flex;align-items:center;gap:6px}
+    .sw{width:14px;height:14px;border-radius:50%;display:inline-block}
+    .tips{display:none}
+    .tips .panel{font-size:13px;line-height:1.45}
+    .ok{color:var(--ok)}
+    .warn{color:var(--warn)}
+    .cmd-list{display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-top:8px}
+    .cmd{background:#f4f7fb;border:1px solid #d8e2ee;border-radius:12px;padding:7px 9px;color:var(--text);font-size:12px}
+    .cmd b{display:block;margin-bottom:3px}
+    .hidden{display:none!important}
+
+    .title h1.short{display:none}
+    .mobile-only{display:none}
+    @media (max-width: 980px){
+      .topbar{flex-direction:column}
+      .status{min-width:0;max-width:none}
+      .tips{display:none}
+    }
+    @media (max-width: 900px){
+      .topbar{top:8px;left:8px;right:8px;gap:8px}
+      .title{max-width:min(62vw, 360px)}
+      .title h1{font-size:clamp(16px,5.5vw,24px);margin-bottom:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+      .title p{display:none}
+      .status{min-width:0;max-width:min(30vw, 160px);font-size:10px}
+      .status #statusDetail{display:none}
+      .controls-toggle{display:flex;width:auto;max-width:84vw;padding:11px 14px}
+      .controls-panel{display:none}
+      .controls.open .controls-panel{display:grid;max-height:44vh;overflow:auto;padding-top:6px;width:min(92vw,420px)}
+      .card{max-height:none;padding:10px;border-radius:16px}
+      .orbital-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+      .group-grid{grid-template-columns:repeat(4,minmax(0,1fr))}
+      .cmd-list{display:none}
+      .tips{display:none}
+      .mobile-only{display:inline}
+    }
+    @media (max-width: 520px){
+      .panel{padding:8px 10px;border-radius:14px}
+      .title{max-width:62vw}
+      .title h1{font-size:18px}
+      .status{max-width:28vw;font-size:9px}
+      .card{padding:9px}
+      .orbital-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+      .group-grid{grid-template-columns:repeat(4,minmax(0,1fr));gap:4px}
+      button{font-size:12px;padding:8px 8px}
+      .legend{gap:8px;font-size:11px}
+      .row{gap:8px}
+      .small{font-size:11px}
+      .valuebox{min-width:58px;padding:6px 8px}
+    }
+  </style>
+</head>
+<body>
+  <div id="app">
+    <video id="video" playsinline webkit-playsinline muted autoplay></video>
+    <canvas id="glCanvas"></canvas>
+    <canvas id="guideCanvas"></canvas>
+    <canvas id="processCanvas" class="hidden"></canvas>
+  </div>
+
+  <div class="overlay">
+    <div class="topbar">
+      <div class="panel title">
+        <h1>Orbitals in the Hand</h1>
+      </div>
+      <div class="panel status">
+        <div class="status-line"><b id="trackState">Initializing…</b><span class="badge" id="orbitalBadge">1s</span><span class="badge" id="cameraBadge">Front Camera</span></div>
+        <div style="margin-top:4px" id="statusDetail">Waiting for camera access.</div>
+      </div>
+    </div>
+
+    <div class="controls" id="controlsWrap">
+      <button id="toggleControlsBtn" class="controls-toggle">Controls • 1s</button>
+      <div class="controls-panel" id="controlsPanel">
+      <div class="card">
+        <h2>Orbitals</h2>
+        <div class="orbital-toolbar">
+          <div class="group-grid" id="groupButtons">
+            <button class="group-btn active" data-group-tab="s">s</button>
+            <button class="group-btn" data-group-tab="p">p</button>
+            <button class="group-btn" data-group-tab="d">d</button>
+            <button class="group-btn" data-group-tab="f">f</button>
+          </div>
+          <div class="orbital-grid" id="orbitalButtons">
+            <button class="active" data-orbital="1s" data-group="s">1s</button>
+            <button data-orbital="2s" data-group="s">2s</button>
+            <button data-orbital="2px" data-group="p">2pₓ</button>
+            <button data-orbital="2py" data-group="p">2pᵧ</button>
+            <button data-orbital="2pz" data-group="p">2p_z</button>
+            <button data-orbital="3dz2" data-group="d">3d_z²</button>
+            <button data-orbital="3dx2y2" data-group="d">3d_x²−y²</button>
+            <button data-orbital="3dxy" data-group="d">3d_xy</button>
+            <button data-orbital="3dxz" data-group="d">3d_xz</button>
+            <button data-orbital="3dyz" data-group="d">3d_yz</button>
+            <button data-orbital="4fz3" data-group="f">4f_z³</button>
+            <button data-orbital="4fxz2" data-group="f">4f_xz²</button>
+            <button data-orbital="4fyz2" data-group="f">4f_yz²</button>
+            <button data-orbital="4fxyz" data-group="f">4f_xyz</button>
+            <button data-orbital="4fzx2y2" data-group="f">4f_z(x²−y²)</button>
+            <button data-orbital="4fxx2_3y2" data-group="f">4f_x(x²−3y²)</button>
+            <button data-orbital="4fy3x2_y2" data-group="f">4f_y(3x²−y²)</button>
+          </div>
+        </div>
+
+        <div class="row" style="margin-bottom:8px;">
+          <button id="prevOrbitalBtn" style="flex:1">◀</button>
+          <button id="nextOrbitalBtn" style="flex:1">▶</button>
+        </div>
+
+        <div class="small" id="descText">Spherically symmetric s orbital.</div>
+      </div>
+
+      <div class="card compact">
+        <div class="row-between">
+          <label for="scaleSlider"><b>Scale</b></label>
+          <div class="valuebox" id="scaleVal">100%</div>
+        </div>
+        <input id="scaleSlider" type="range" min="70" max="180" step="1" value="100" />
+
+        <div class="row-between" style="margin-top:12px;">
+          <label for="densitySlider"><b>Point Count</b></label>
+          <div class="valuebox" id="densityVal">2200</div>
+        </div>
+        <input id="densitySlider" type="range" min="1200" max="5200" step="100" value="2200" />
+
+        <div class="row" style="margin-top:12px;">
+          <button id="spinBtn" class="active" style="flex:1">Auto-Rotate</button>
+          <button id="cameraBtn" style="flex:1">Switch Camera</button>
+        </div>
+        <div class="row" style="margin-top:10px;">
+          <button id="startBtn" class="active" style="flex:1">Enable Camera</button>
+        </div>
+
+        
+      </div>
+      </div>
+    </div>
+
+    
+  </div>
+
+  <script type="module">
+    import * as THREE from 'https://cdn.jsdelivr.net/npm/three@0.183.0/build/three.module.js';
+    import { FilesetResolver, HandLandmarker } from 'https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.34/vision_bundle.mjs';
+
+    const video = document.getElementById('video');
+    const glCanvas = document.getElementById('glCanvas');
+    const guideCanvas = document.getElementById('guideCanvas');
+    const gctx = guideCanvas.getContext('2d');
+    const processCanvas = document.getElementById('processCanvas');
+    const pctx = processCanvas.getContext('2d', { willReadFrequently:true });
+
+    const trackState = document.getElementById('trackState');
+    const statusDetail = document.getElementById('statusDetail');
+    const orbitalBadge = document.getElementById('orbitalBadge');
+    const cameraBadge = document.getElementById('cameraBadge');
+    const controlsWrap = document.getElementById('controlsWrap');
+    const controlsPanel = document.getElementById('controlsPanel');
+    const toggleControlsBtn = document.getElementById('toggleControlsBtn');
+    const orbitalButtons = [...document.querySelectorAll('[data-orbital]')];
+    const groupButtons = [...document.querySelectorAll('[data-group-tab]')];
+    const prevOrbitalBtn = document.getElementById('prevOrbitalBtn');
+    const nextOrbitalBtn = document.getElementById('nextOrbitalBtn');
+    const descText = document.getElementById('descText');
+    const scaleSlider = document.getElementById('scaleSlider');
+    const densitySlider = document.getElementById('densitySlider');
+    const scaleVal = document.getElementById('scaleVal');
+    const densityVal = document.getElementById('densityVal');
+    const spinBtn = document.getElementById('spinBtn');
+    const cameraBtn = document.getElementById('cameraBtn');
+    const startBtn = document.getElementById('startBtn');
+
+    const orbitalOrder = [
+      '1s','2s','2px','2py','2pz',
+      '3dz2','3dx2y2','3dxy','3dxz','3dyz',
+      '4fz3','4fxz2','4fyz2','4fxyz','4fzx2y2','4fxx2_3y2','4fy3x2_y2'
+    ];
+
+    const displayLabels = {
+      '1s':'1s','2s':'2s','2px':'2pₓ','2py':'2pᵧ','2pz':'2p_z',
+      '3dz2':'3d_z²','3dx2y2':'3d_x²−y²','3dxy':'3d_xy','3dxz':'3d_xz','3dyz':'3d_yz',
+      '4fz3':'4f_z³','4fxz2':'4f_xz²','4fyz2':'4f_yz²','4fxyz':'4f_xyz',
+      '4fzx2y2':'4f_z(x²−y²)','4fxx2_3y2':'4f_x(x²−3y²)','4fy3x2_y2':'4f_y(3x²−y²)'
+    };
+
+    const descriptions = {
+      '1s':'Spherically symmetric s orbital.',
+      '2s':'s orbital with one radial node.',
+      '2px':'p orbital oriented along the x axis.',
+      '2py':'p orbital oriented along the y axis.',
+      '2pz':'p orbital oriented along the z axis.',
+      '3dz2':'d orbital aligned with the z axis and a central torus.',
+      '3dx2y2':'d orbital aligned with the x and y axes.',
+      '3dxy':'d orbital located between the x and y axes.',
+      '3dxz':'d orbital located in the xz plane.',
+      '3dyz':'d orbital located in the yz plane.',
+      '4fz3':'f orbital with strong extension along the z axis.',
+      '4fxz2':'f orbital combining x and z directional character.',
+      '4fyz2':'f orbital combining y and z directional character.',
+      '4fxyz':'f orbital distributed across the xyz directions.',
+      '4fzx2y2':'f orbital combining z with x² − y² symmetry.',
+      '4fxx2_3y2':'f orbital with x(x² − 3y²) angular symmetry.',
+      '4fy3x2_y2':'f orbital with y(3x² − y²) angular symmetry.'
+    };
+
+    function orbitalGroup(name){
+      if (name.includes('s')) return 's';
+      if (name.includes('p')) return 'p';
+      if (name.includes('d')) return 'd';
+      return 'f';
+    }
+
+    let activeGroup = 's';
+
+    let controlsOpen = window.innerWidth > 900 ? true : false;
+
+    function syncControlsState(){
+      controlsWrap.classList.toggle('open', controlsOpen);
+      const label = displayLabels?.[state?.currentOrbital || '1s'] || '1s';
+      toggleControlsBtn.textContent = `${controlsOpen ? 'Hide Controls' : 'Show Controls'} • ${label}`;
+    }
+
+    function updateGroupVisibility(){
+      groupButtons.forEach(btn => btn.classList.toggle('active', btn.dataset.groupTab === activeGroup));
+      orbitalButtons.forEach(btn => {
+        const show = btn.dataset.group === activeGroup;
+        btn.classList.toggle('hidden', !show);
+      });
+    }
+
+    const connections = [
+      [0,1],[1,2],[2,3],[3,4],
+      [0,5],[5,6],[6,7],[7,8],
+      [5,9],[9,10],[10,11],[11,12],
+      [9,13],[13,14],[14,15],[15,16],
+      [13,17],[17,18],[18,19],[19,20],[0,17]
+    ];
+
+
+    video.setAttribute('playsinline', '');
+    video.setAttribute('webkit-playsinline', '');
+    video.muted = true;
+    video.autoplay = true;
+
+    const isSmallScreen = () => window.innerWidth <= 900;
+    const ua = navigator.userAgent || '';
+    const browserInfo = {
+      isFirefox: /Firefox\//i.test(ua),
+      isEdg: /Edg\//i.test(ua),
+      isChromeLike: /Chrome\//i.test(ua) || /CriOS\//i.test(ua) || /Edg\//i.test(ua)
+    };
+
+    function setStatus(text){
+      statusDetail.textContent = text;
+    }
+
+    function getCameraConstraints(){
+      return [
+        { audio:false, video:{ facingMode:{ ideal: state.facingMode }, width:{ ideal:640 }, height:{ ideal:480 } } },
+        { audio:false, video:{ facingMode: state.facingMode, width:{ ideal:640 }, height:{ ideal:480 } } },
+        { audio:false, video:{ width:{ ideal:640 }, height:{ ideal:480 } } },
+        { audio:false, video:true }
+      ];
+    }
+
+    const state = {
+      handLandmarker: null,
+      stream: null,
+      running: false,
+      guideOn: false,
+      spinOn: true,
+      currentOrbital: '1s',
+      facingMode: 'user',
+      lastVideoTime: -1,
+      lastSeenMs: 0,
+      target: { x:0, y:0, scale:1, rx:0, ry:0, rz:0, visible:false },
+      smooth: { x:0, y:0, scale:1, rx:0, ry:0, rz:0, visible:false },
+      lastDetectMs: 0
+    };
+
+    function rand(min, max){ return min + Math.random() * (max - min); }
+    function insideEllipsoid(x,y,z,rx,ry,rz){ return (x*x)/(rx*rx) + (y*y)/(ry*ry) + (z*z)/(rz*rz) <= 1; }
+    function clamp(v,min,max){ return Math.max(min, Math.min(max, v)); }
+    function lerp(a,b,t){ return a + (b-a) * t; }
+
+    class OrbitalScene {
+      constructor(canvas){
+        this.canvas = canvas;
+        this.renderer = new THREE.WebGLRenderer({ canvas, alpha:true, antialias:true });
+        this.renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+        this.scene = new THREE.Scene();
+        this.camera = new THREE.OrthographicCamera(-1,1,1,-1,0.1,1000);
+        this.camera.position.z = 10;
+        this.group = new THREE.Group();
+        this.scene.add(this.group);
+        this.group.visible = false;
+        this.resize();
+      }
+      resize(){
+        const w = window.innerWidth, h = window.innerHeight;
+        this.renderer.setSize(w, h, false);
+        this.camera.left = -w/2; this.camera.right = w/2; this.camera.top = h/2; this.camera.bottom = -h/2;
+        this.camera.updateProjectionMatrix();
+      }
+      clearGroup(){
+        while (this.group.children.length) {
+          const child = this.group.children[0];
+          if (child.geometry) child.geometry.dispose();
+          if (child.material) {
+            if (Array.isArray(child.material)) child.material.forEach(m => m.dispose());
+            else child.material.dispose();
+          }
+          this.group.remove(child);
+        }
+      }
+      makePoints(positions, color, size=4.5, opacity=0.86){
+        const geometry = new THREE.BufferGeometry();
+        geometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+        const material = new THREE.PointsMaterial({
+          color, size, sizeAttenuation:false, transparent:true, opacity, depthWrite:false
+        });
+        return new THREE.Points(geometry, material);
+      }
+      makeNodePlane(width, height, rotation={}, opacity=0.12){
+        const geom = new THREE.PlaneGeometry(width, height);
+        const mat = new THREE.MeshBasicMaterial({ color:0xb7c0ce, transparent:true, opacity, side:THREE.DoubleSide, depthWrite:false });
+        const mesh = new THREE.Mesh(geom, mat);
+        if (rotation.x) mesh.rotation.x = rotation.x;
+        if (rotation.y) mesh.rotation.y = rotation.y;
+        if (rotation.z) mesh.rotation.z = rotation.z;
+        return mesh;
+      }
+      gaussian3D(sigma){
+        function box(){
+          let u = 0, v = 0;
+          while (u === 0) u = Math.random();
+          while (v === 0) v = Math.random();
+          return Math.sqrt(-2.0 * Math.log(u)) * Math.cos(2.0 * Math.PI * v);
+        }
+        return { x: box()*sigma, y: box()*sigma, z: box()*sigma };
+      }
+      sampleLobe(center, radii, count){
+        const [rx, ry, rz] = radii;
+        const pts = [];
+        let n = 0;
+        while (n < count) {
+          const x = rand(-rx, rx), y = rand(-ry, ry), z = rand(-rz, rz);
+          if (!insideEllipsoid(x, y, z, rx, ry, rz)) continue;
+          pts.push(center[0] + x, center[1] + y, center[2] + z);
+          n++;
+        }
+        return pts;
+      }
+      buildLobes(lobes, density, pointSize=4.4){
+        const pos = [];
+        const neg = [];
+        const totalWeight = lobes.reduce((s,l) => s + (l.weight || 1), 0);
+        let assigned = 0;
+        lobes.forEach((lobe, idx) => {
+          const target = idx === lobes.length - 1 ? density - assigned : Math.max(10, Math.round(density * ((lobe.weight || 1) / totalWeight)));
+          assigned += target;
+          const pts = this.sampleLobe(lobe.center, lobe.radii, target);
+          if (lobe.sign >= 0) pos.push(...pts); else neg.push(...pts);
+        });
+        if (pos.length) this.group.add(this.makePoints(pos, 0x2d6cdf, pointSize));
+        if (neg.length) this.group.add(this.makePoints(neg, 0xd9534f, pointSize));
+      }
+      build(orbital, density){
+        this.clearGroup();
+        const nucleusGeom = new THREE.SphereGeometry(8, 16, 16);
+        const nucleusMat = new THREE.MeshBasicMaterial({ color:0xaeb9c7, transparent:true, opacity:0.9 });
+        this.group.add(new THREE.Mesh(nucleusGeom, nucleusMat));
+
+        if (orbital === '1s') this.build1s(density);
+        else if (orbital === '2s') this.build2s(density);
+        else if (orbital === '2px') this.buildP(density, 'x');
+        else if (orbital === '2py') this.buildP(density, 'y');
+        else if (orbital === '2pz') this.buildP(density, 'z');
+        else if (orbital === '3dz2') this.build3dz2(density);
+        else if (orbital === '3dx2y2') this.build3dx2y2(density);
+        else if (orbital === '3dxy') this.build3dxy(density);
+        else if (orbital === '3dxz') this.build3dxz(density);
+        else if (orbital === '3dyz') this.build3dyz(density);
+        else if (orbital === '4fz3') this.build4fz3(density);
+        else if (orbital === '4fxz2') this.build4fxz2(density);
+        else if (orbital === '4fyz2') this.build4fyz2(density);
+        else if (orbital === '4fxyz') this.build4fxyz(density);
+        else if (orbital === '4fzx2y2') this.build4fzx2y2(density);
+        else if (orbital === '4fxx2_3y2') this.buildSixLobeXY(density, 0);
+        else if (orbital === '4fy3x2_y2') this.buildSixLobeXY(density, Math.PI / 6);
+      }
+      build1s(density){
+        const pts = [];
+        for(let i=0;i<density;i++){
+          const p = this.gaussian3D(28);
+          pts.push(p.x,p.y,p.z);
+        }
+        this.group.add(this.makePoints(pts, 0x2d6cdf, 4.5));
+      }
+      build2s(density){
+        const inner = [];
+        const outer = [];
+        const innerCount = Math.floor(density * 0.36);
+        const outerCount = density - innerCount;
+        for(let i=0;i<innerCount;i++){
+          const theta = rand(0, Math.PI), phi = rand(0, Math.PI * 2), r = rand(16, 44);
+          inner.push(r*Math.sin(theta)*Math.cos(phi), r*Math.cos(theta), r*Math.sin(theta)*Math.sin(phi));
+        }
+        for(let i=0;i<outerCount;i++){
+          const theta = rand(0, Math.PI), phi = rand(0, Math.PI * 2), r = rand(64, 118);
+          outer.push(r*Math.sin(theta)*Math.cos(phi), r*Math.cos(theta), r*Math.sin(theta)*Math.sin(phi));
+        }
+        const nodeGeom = new THREE.RingGeometry(52, 58, 72);
+        const nodeMat = new THREE.MeshBasicMaterial({ color:0xb7c0ce, transparent:true, opacity:0.18, side:THREE.DoubleSide });
+        const node = new THREE.Mesh(nodeGeom, nodeMat);
+        node.rotation.x = Math.PI / 2;
+        this.group.add(node);
+        this.group.add(this.makePoints(inner, 0x2d6cdf, 4.2));
+        this.group.add(this.makePoints(outer, 0xd9534f, 4.2));
+      }
+      buildP(density, axis){
+        const half = Math.floor(density / 2);
+        const centers = {
+          x: [[72,0,0],[-72,0,0]],
+          y: [[0,72,0],[0,-72,0]],
+          z: [[0,0,72],[0,0,-72]]
+        };
+        const [cPos, cNeg] = centers[axis];
+        const rx = axis === 'x' ? 64 : 30;
+        const ry = axis === 'y' ? 64 : 30;
+        const rz = axis === 'z' ? 64 : 30;
+        this.buildLobes([
+          {center:cPos,radii:[rx,ry,rz],sign:1,weight:1},
+          {center:cNeg,radii:[rx,ry,rz],sign:-1,weight:1}
+        ], density, 4.5);
+        const plane = this.makeNodePlane(190, 190,
+          axis === 'x' ? {y:Math.PI/2} :
+          axis === 'y' ? {x:Math.PI/2} : {});
+        this.group.add(plane);
+      }
+      build3dz2(density){
+        this.buildLobes([
+          {center:[0,0,92],radii:[28,28,72],sign:1,weight:1},
+          {center:[0,0,-92],radii:[28,28,72],sign:1,weight:1}
+        ], Math.round(density*0.62), 4.4);
+        const torus = new THREE.Mesh(
+          new THREE.TorusGeometry(72, 17, 16, 72),
+          new THREE.MeshBasicMaterial({ color:0xd9534f, transparent:true, opacity:0.32, depthWrite:false })
+        );
+        torus.rotation.x = Math.PI/2;
+        this.group.add(torus);
+        this.group.add(this.makeNodePlane(170, 170, {x:Math.PI/2}, 0.08));
+      }
+      build3dx2y2(density){
+        this.buildLobes([
+          {center:[84,0,0],radii:[58,26,26],sign:1},
+          {center:[-84,0,0],radii:[58,26,26],sign:1},
+          {center:[0,84,0],radii:[26,58,26],sign:-1},
+          {center:[0,-84,0],radii:[26,58,26],sign:-1}
+        ], density, 4.4);
+        this.group.add(this.makeNodePlane(210, 210, {z:Math.PI/4}, 0.11));
+        this.group.add(this.makeNodePlane(210, 210, {z:-Math.PI/4}, 0.11));
+      }
+      build3dxy(density){
+        this.buildLobes([
+          {center:[70,70,0],radii:[36,36,22],sign:1},
+          {center:[-70,-70,0],radii:[36,36,22],sign:1},
+          {center:[70,-70,0],radii:[36,36,22],sign:-1},
+          {center:[-70,70,0],radii:[36,36,22],sign:-1}
+        ], density, 4.4);
+        this.group.add(this.makeNodePlane(210,210,{y:Math.PI/2},0.11));
+        this.group.add(this.makeNodePlane(210,210,{x:Math.PI/2},0.11));
+      }
+      build3dxz(density){
+        this.buildLobes([
+          {center:[70,0,70],radii:[36,22,36],sign:1},
+          {center:[-70,0,-70],radii:[36,22,36],sign:1},
+          {center:[70,0,-70],radii:[36,22,36],sign:-1},
+          {center:[-70,0,70],radii:[36,22,36],sign:-1}
+        ], density, 4.4);
+        this.group.add(this.makeNodePlane(210,210,{y:Math.PI/2},0.11));
+        this.group.add(this.makeNodePlane(210,210,{x:Math.PI/2},0.11));
+      }
+      build3dyz(density){
+        this.buildLobes([
+          {center:[0,70,70],radii:[22,36,36],sign:1},
+          {center:[0,-70,-70],radii:[22,36,36],sign:1},
+          {center:[0,70,-70],radii:[22,36,36],sign:-1},
+          {center:[0,-70,70],radii:[22,36,36],sign:-1}
+        ], density, 4.4);
+        this.group.add(this.makeNodePlane(210,210,{y:Math.PI/2},0.11));
+        this.group.add(this.makeNodePlane(210,210,{},0.11));
+      }
+      build4fz3(density){
+        this.buildLobes([
+          {center:[0,0,110],radii:[26,26,82],sign:1,weight:1.2},
+          {center:[0,0,-110],radii:[26,26,82],sign:1,weight:1.2},
+          {center:[0,0,0],radii:[68,68,20],sign:-1,weight:0.8}
+        ], density, 4.1);
+        const ring = new THREE.Mesh(
+          new THREE.TorusGeometry(66, 12, 16, 70),
+          new THREE.MeshBasicMaterial({ color:0xd9534f, transparent:true, opacity:0.28, depthWrite:false })
+        );
+        ring.rotation.x = Math.PI/2;
+        this.group.add(ring);
+      }
+      build4fxz2(density){
+        this.buildLobes([
+          {center:[85,0,70],radii:[34,22,32],sign:1},
+          {center:[85,0,-70],radii:[34,22,32],sign:1},
+          {center:[-85,0,70],radii:[34,22,32],sign:-1},
+          {center:[-85,0,-70],radii:[34,22,32],sign:-1},
+          {center:[0,0,118],radii:[20,20,34],sign:1,weight:0.6},
+          {center:[0,0,-118],radii:[20,20,34],sign:1,weight:0.6}
+        ], density, 4.0);
+        this.group.add(this.makeNodePlane(220,220,{x:Math.PI/2},0.1));
+      }
+      build4fyz2(density){
+        this.buildLobes([
+          {center:[0,85,70],radii:[22,34,32],sign:1},
+          {center:[0,85,-70],radii:[22,34,32],sign:1},
+          {center:[0,-85,70],radii:[22,34,32],sign:-1},
+          {center:[0,-85,-70],radii:[22,34,32],sign:-1},
+          {center:[0,0,118],radii:[20,20,34],sign:1,weight:0.6},
+          {center:[0,0,-118],radii:[20,20,34],sign:1,weight:0.6}
+        ], density, 4.0);
+        this.group.add(this.makeNodePlane(220,220,{y:Math.PI/2},0.1));
+      }
+      build4fxyz(density){
+        const lobes = [];
+        const centers = [-58, 58];
+        for (const x of centers) for (const y of centers) for (const z of centers) {
+          lobes.push({ center:[x,y,z], radii:[25,25,25], sign:(x*y*z > 0 ? 1 : -1), weight:1 });
+        }
+        this.buildLobes(lobes, density, 3.9);
+        this.group.add(this.makeNodePlane(190,190,{y:Math.PI/2},0.09));
+        this.group.add(this.makeNodePlane(190,190,{x:Math.PI/2},0.09));
+        this.group.add(this.makeNodePlane(190,190,{},0.09));
+      }
+      build4fzx2y2(density){
+        this.buildLobes([
+          {center:[78,0,60],radii:[34,20,26],sign:1},
+          {center:[-78,0,60],radii:[34,20,26],sign:1},
+          {center:[0,78,60],radii:[20,34,26],sign:-1},
+          {center:[0,-78,60],radii:[20,34,26],sign:-1},
+          {center:[78,0,-60],radii:[34,20,26],sign:-1},
+          {center:[-78,0,-60],radii:[34,20,26],sign:-1},
+          {center:[0,78,-60],radii:[20,34,26],sign:1},
+          {center:[0,-78,-60],radii:[20,34,26],sign:1}
+        ], density, 4.0);
+        this.group.add(this.makeNodePlane(220,220,{z:Math.PI/4},0.09));
+        this.group.add(this.makeNodePlane(220,220,{z:-Math.PI/4},0.09));
+      }
+      buildSixLobeXY(density, angleOffset){
+        const lobes = [];
+        for(let i=0;i<6;i++){
+          const angle = angleOffset + i * (Math.PI / 3);
+          const cx = Math.cos(angle) * 92;
+          const cy = Math.sin(angle) * 92;
+          lobes.push({
+            center:[cx, cy, 0],
+            radii:[30, 30, 20],
+            sign:i % 2 === 0 ? 1 : -1,
+            weight:1
+          });
+        }
+        this.buildLobes(lobes, density, 4.0);
+        this.group.add(this.makeNodePlane(210,210,{x:Math.PI/2},0.08));
+      }
+      render(){ this.renderer.render(this.scene, this.camera); }
+    }
+
+    const orbitalScene = new OrbitalScene(glCanvas);
+
+    function updateOrbital(orbital){
+      state.currentOrbital = orbital;
+      activeGroup = orbitalGroup(orbital);
+      orbitalBadge.textContent = displayLabels[orbital] || orbital;
+      descText.textContent = descriptions[orbital] || '';
+      orbitalButtons.forEach(btn => btn.classList.toggle('active', btn.dataset.orbital === orbital));
+      updateGroupVisibility();
+      orbitalScene.build(orbital, Number(densitySlider.value));
+      if (isSmallScreen()) { controlsOpen = false; syncControlsState(); }
+    }
+    function stepOrbital(dir){
+      const idx = orbitalOrder.indexOf(state.currentOrbital);
+      const next = (idx + dir + orbitalOrder.length) % orbitalOrder.length;
+      updateOrbital(orbitalOrder[next]);
+    }
+    function updateScale(){ scaleVal.textContent = `${scaleSlider.value}%`; }
+    function updateDensity(){ densityVal.textContent = densitySlider.value; orbitalScene.build(state.currentOrbital, Number(densitySlider.value)); }
+
+    function stopStream(){
+      if (state.stream) {
+        state.stream.getTracks().forEach(track => track.stop());
+        state.stream = null;
+      }
+      state.running = false;
+    }
+
+    async function startCamera(){
+      stopStream();
+      trackState.textContent = 'Starting camera…';
+      setStatus('Allow camera access');
+      const attempts = getCameraConstraints();
+      let lastError = null;
+      for (const constraints of attempts) {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia(constraints);
+          state.stream = stream;
+          video.srcObject = stream;
+          await video.play();
+          state.running = true;
+          video.classList.toggle('mirror', state.facingMode === 'user');
+          cameraBadge.textContent = state.facingMode === 'user' ? 'Front Camera' : 'Rear Camera';
+          trackState.textContent = 'Camera active';
+          setStatus('Show your full hand, hold still for 1 second, and use good lighting');
+          if (isSmallScreen()) {
+            controlsOpen = false;
+            syncControlsState();
+          }
+          return;
+        } catch (err) {
+          lastError = err;
+        }
+      }
+      console.error(lastError);
+      trackState.textContent = 'Camera error';
+      setStatus('Open over HTTPS, allow camera access, or try Chrome if tracking still fails');
+    }
+
+    async function initHandLandmarker(){
+      try{
+        const vision = await FilesetResolver.forVisionTasks('https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.34/wasm');
+        const delegates = browserInfo.isFirefox ? ['CPU'] :
+          (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ? ['CPU','GPU'] : ['GPU','CPU']);
+        let lastErr = null;
+        for (const delegate of delegates) {
+          try {
+            state.handLandmarker = await HandLandmarker.createFromOptions(vision, {
+              baseOptions:{
+                modelAssetPath:'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task',
+                delegate
+              },
+              runningMode:'VIDEO',
+              numHands:1,
+              minHandDetectionConfidence:0.20,
+              minHandPresenceConfidence:0.20,
+              minTrackingConfidence:0.20
+            });
+            state.delegate = delegate;
+            trackState.textContent = 'Hand model ready';
+            const browserLabel = browserInfo.isFirefox ? 'Firefox compatibility mode' : (browserInfo.isEdg ? 'Edge mode' : 'browser mode');
+            setStatus(`Tap Start · ${delegate} · ${browserLabel}`);
+            return;
+          } catch(err) {
+            lastErr = err;
+          }
+        }
+        throw lastErr;
+      } catch(err){
+        console.error(err);
+        trackState.textContent = 'Model load error';
+        setStatus('Failed to load model');
+      }
+    }
+
+    function viewportFromLandmark(lm){
+      const vw = video.videoWidth || window.innerWidth;
+      const vh = video.videoHeight || window.innerHeight;
+      const sw = window.innerWidth;
+      const sh = window.innerHeight;
+      const videoAspect = vw / vh;
+      const screenAspect = sw / sh;
+      let displayW, displayH, offsetX = 0, offsetY = 0;
+      if (videoAspect > screenAspect) {
+        displayH = sh;
+        displayW = vw * (sh / vh);
+        offsetX = (displayW - sw) / 2;
+      } else {
+        displayW = sw;
+        displayH = vh * (sw / vw);
+        offsetY = (displayH - sh) / 2;
+      }
+      let x = lm.x * displayW - offsetX;
+      let y = lm.y * displayH - offsetY;
+      if (state.facingMode === 'user') x = sw - x;
+      return { x, y };
+    }
+
+    function computePalmTransform(hand, world){
+      const wrist = hand[0], index = hand[5], middle = hand[9], ring = hand[13], pinky = hand[17];
+      const centerPts = [wrist, index, middle, ring, pinky].map(viewportFromLandmark);
+      const cx = centerPts.reduce((s,p)=>s+p.x,0) / centerPts.length;
+      const cy = centerPts.reduce((s,p)=>s+p.y,0) / centerPts.length - 8;
+
+      const index2D = viewportFromLandmark(index);
+      const pinky2D = viewportFromLandmark(pinky);
+      const wrist2D = viewportFromLandmark(wrist);
+      const middle2D = viewportFromLandmark(middle);
+      const ring2D = viewportFromLandmark(ring);
+
+      const handWidth = Math.max(
+        Math.hypot(index2D.x - pinky2D.x, index2D.y - pinky2D.y),
+        Math.hypot(index2D.x - ring2D.x, index2D.y - ring2D.y)
+      );
+      const handHeight = Math.hypot(wrist2D.x - middle2D.x, wrist2D.y - middle2D.y);
+      const scale = Math.max(handWidth, handHeight) * 0.92 * (Number(scaleSlider.value) / 100);
+
+      const angle = Math.atan2(pinky2D.y - index2D.y, pinky2D.x - index2D.x) + Math.PI / 2;
+
+      let rx = 0, ry = 0;
+      if (world && world.length > 17) {
+        const w0 = world[0], w5 = world[5], w9 = world[9], w17 = world[17];
+        const a = new THREE.Vector3(w9.x - w0.x, w9.y - w0.y, w9.z - w0.z);
+        const b = new THREE.Vector3(w17.x - w5.x, w17.y - w5.y, w17.z - w5.z);
+        const normal = new THREE.Vector3().crossVectors(a, b).normalize();
+        rx = clamp(-normal.y * 1.1, -1.0, 1.0);
+        ry = clamp(normal.x * 1.1, -1.0, 1.0);
+        if (state.facingMode === 'user') ry *= -1;
+      }
+
+      return { x: cx - window.innerWidth / 2, y: -(cy - window.innerHeight / 2), scale: Math.max(scale, 52), rx, ry, rz: angle };
+    }
+
+    function drawGuides(hand){
+      gctx.clearRect(0, 0, guideCanvas.width, guideCanvas.height);
+      return;
+    }
+
+    function resize(){
+      orbitalScene.resize();
+      const dpr = Math.min(window.devicePixelRatio || 1, 2);
+      guideCanvas.width = window.innerWidth * dpr;
+      guideCanvas.height = window.innerHeight * dpr;
+      processCanvas.width = 320;
+      processCanvas.height = 240;
+      guideCanvas.style.width = `${window.innerWidth}px`;
+      guideCanvas.style.height = `${window.innerHeight}px`;
+      gctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    }
+
+    function updateSmooth(){
+      const t = state.target.visible ? 0.22 : 0.10;
+      state.smooth.x = lerp(state.smooth.x, state.target.x, t);
+      state.smooth.y = lerp(state.smooth.y, state.target.y, t);
+      state.smooth.scale = lerp(state.smooth.scale, state.target.scale, t);
+      state.smooth.rx = lerp(state.smooth.rx, state.target.rx, t);
+      state.smooth.ry = lerp(state.smooth.ry, state.target.ry, t);
+      state.smooth.rz = lerp(state.smooth.rz, state.target.rz, t);
+      state.smooth.visible = state.target.visible;
+
+      orbitalScene.group.visible = state.smooth.visible;
+      if (state.smooth.visible) {
+        orbitalScene.group.position.set(state.smooth.x, state.smooth.y, 0);
+        orbitalScene.group.scale.setScalar(state.smooth.scale / 120);
+        orbitalScene.group.rotation.x = state.smooth.rx;
+        orbitalScene.group.rotation.y = state.smooth.ry;
+        orbitalScene.group.rotation.z = state.smooth.rz;
+        if (state.spinOn) orbitalScene.group.rotation.y += performance.now() * 0.0004;
+      }
+    }
+
+    function processFrame(){
+      const now = performance.now();
+      if (state.handLandmarker && state.running && video.readyState >= 2) {
+        const detectEveryMs = /Android|iPhone|iPad|iPod/i.test(navigator.userAgent) ? 120 : 45;
+        if (now - state.lastDetectMs >= detectEveryMs) {
+          state.lastDetectMs = now;
+          let results = null;
+          try {
+            if (browserInfo.isFirefox || browserInfo.isEdg) {
+              results = state.handLandmarker.detectForVideo(video, now);
+            } else {
+              pctx.drawImage(video, 0, 0, processCanvas.width, processCanvas.height);
+              results = state.handLandmarker.detectForVideo(processCanvas, now);
+            }
+          } catch {
+            try { results = state.handLandmarker.detectForVideo(video, now); } catch (err) { console.error(err); }
+          }
+          const hand = results?.landmarks?.[0];
+          const world = results?.worldLandmarks?.[0];
+          if (hand) {
+            const target = computePalmTransform(hand, world);
+            state.target = { ...target, visible:true };
+            state.lastSeenMs = now;
+            const label = results?.handedness?.[0]?.[0]?.categoryName || 'Hand';
+            trackState.innerHTML = `<span class="ok">${label} hand detected</span>`;
+            setStatus('Hand detected');
+            drawGuides(hand);
+          } else {
+            drawGuides(null);
+          }
+        }
+      }
+
+      if (now - state.lastSeenMs > 650) {
+        state.target.visible = false;
+        if (state.running) trackState.textContent = 'Waiting for hand…';
+      }
+
+      updateSmooth();
+      orbitalScene.render();
+      requestAnimationFrame(processFrame);
+    }
+
+    orbitalButtons.forEach(btn => btn.addEventListener('click', () => { updateOrbital(btn.dataset.orbital); if (window.innerWidth <= 900) { controlsOpen = false; syncControlsState(); } }));
+    groupButtons.forEach(btn => btn.addEventListener('click', () => {
+      activeGroup = btn.dataset.groupTab;
+      updateGroupVisibility();
+      const firstVisible = orbitalButtons.find(b => b.dataset.group === activeGroup);
+      if (firstVisible && firstVisible.dataset.orbital !== state.currentOrbital) updateOrbital(firstVisible.dataset.orbital);
+      if (window.innerWidth <= 900) { controlsOpen = true; syncControlsState(); }
+    }));
+    prevOrbitalBtn.addEventListener('click', () => stepOrbital(-1));
+    nextOrbitalBtn.addEventListener('click', () => stepOrbital(1));
+    scaleSlider.addEventListener('input', updateScale);
+    densitySlider.addEventListener('input', updateDensity);
+    spinBtn.addEventListener('click', () => {
+      state.spinOn = !state.spinOn;
+      spinBtn.classList.toggle('active', state.spinOn);
+      spinBtn.textContent = state.spinOn ? 'Auto-Rotate' : 'Rotation Off';
+    });
+    toggleControlsBtn.addEventListener('click', () => {
+      controlsOpen = !controlsOpen;
+      syncControlsState();
+    });
+    startBtn.addEventListener('click', startCamera);
+    cameraBtn.addEventListener('click', async () => {
+      state.facingMode = state.facingMode === 'user' ? 'environment' : 'user';
+      cameraBadge.textContent = state.facingMode === 'user' ? 'Front Camera' : 'Rear Camera';
+      if (state.running || state.stream) await startCamera();
+    });
+
+    window.addEventListener('resize', () => {
+      resize();
+      if (window.innerWidth > 900) {
+        controlsOpen = true;
+      } else {
+        controlsOpen = false;
+      }
+      syncControlsState();
+    });
+
+    syncControlsState();
+    updateGroupVisibility();
+    updateScale();
+    updateDensity();
+    updateOrbital('1s');
+    resize();
+    if (!window.isSecureContext) {
+      trackState.textContent = 'HTTPS required';
+      setStatus('Open this app over HTTPS for camera access.');
+    }
+    if (!navigator.mediaDevices?.getUserMedia) {
+      trackState.textContent = 'Camera unsupported';
+      setStatus('This browser does not expose getUserMedia.');
+    }
+    await initHandLandmarker();
+    processFrame();
+    if (/Android|iPhone|iPad|iPod/i.test(navigator.userAgent)) { setTimeout(() => { startCamera().catch?.(()=>{}); }, 300); }
+  </script>
+</body>
+</html>
